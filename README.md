@@ -1,13 +1,13 @@
 # pi-interactive-subagents
 
-Async subagents for [pi](https://github.com/badlogic/pi-mono), running in [Herdr](https://herdr.dev) panes. Spawn a sub-agent, keep working in the main session, and get the result steered back when it finishes. Fully non-blocking.
+Async subagents for [pi](https://github.com/badlogic/pi-mono), running in [Herdr](https://herdr.dev) or [Rex](https://www.superlogical.com/rex) panes. Spawn a sub-agent, keep working in the main session, and get the result steered back when it finishes. Fully non-blocking.
 
-**Herdr-only fork.** See [Acknowledgements](#acknowledgements) for the upstream project, which supports tmux, cmux, zellij, and WezTerm.
+**Herdr and Rex fork** of the Herdr-only [jordyvanvorselen/pi-interactive-subagents](https://github.com/jordyvanvorselen/pi-interactive-subagents), adding a Rex backend. See [Acknowledgements](#acknowledgements) for the upstream projects; the original supports tmux, cmux, zellij, and WezTerm.
 
 ## Installation
 
 ```bash
-pi install npm:@jordyvanvorselen/pi-interactive-subagents
+pi install git:github.com/srod/pi-interactive-subagents
 ```
 
 Add `-l` to install for the current project only (`.pi/settings.json`). Update later with `pi update`.
@@ -149,6 +149,7 @@ You are a specialized agent that does X...
 | `thinking` | string | `minimal`, `low`, `medium`, or `high` |
 | `tools` | string | Strict tool allowlist. Built-ins: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`. Extension-backed: `web_search`, `web_fetch`, `safe_bash`, `video_extract`, `youtube_search`, `google_image_search`. Only the extensions backing the listed tools are loaded into the child |
 | `subagent_agents` | string | Comma-separated agent names this agent may spawn. **Presence of this field grants the spawning toolset** (`subagent`, `subagent_message`, `subagents_list`) and restricts spawn targets to the list. Omit it and the agent cannot spawn at all |
+| `extensions` | string | Comma-separated extensions to load into the child when `tools` or `subagent_agents` sandboxes it with `--no-extensions`, e.g. the package that provides the agent's model (`npm:@router-for-me/pi-cliproxyapi-provider`). An `npm:` entry resolves to the copy installed in the agent dir; other entries are paths (`~` expanded) |
 | `skills` | string | Comma-separated skill names to auto-load |
 | `session-mode` | string | `standalone` (default), `lineage-only`, or `fork` — see below |
 | `system-prompt` | string | `append` or `replace`: pass the body as the child's `--append-system-prompt` / `--system-prompt`. Omit and the body is prepended to the task prompt instead |
@@ -230,7 +231,7 @@ In the desktop app or Rex, start `pi` in any of its terminals. Running pi outsid
 
 ## Acknowledgements
 
-Forked from [HazAT/pi-interactive-subagents](https://github.com/HazAT/pi-interactive-subagents), which originated the subagent architecture, the multi-multiplexer surface layer, and the status widget; its supervision features were inspired by [RepoPrompt](https://repoprompt.com/). The direct ancestor of this Herdr port is the tmux-only fork [amosblomqvist/pi-interactive-subagents](https://github.com/amosblomqvist/pi-interactive-subagents).
+Forked from [HazAT/pi-interactive-subagents](https://github.com/HazAT/pi-interactive-subagents), which originated the subagent architecture, the multi-multiplexer surface layer, and the status widget; its supervision features were inspired by [RepoPrompt](https://repoprompt.com/). The Herdr port is [jordyvanvorselen/pi-interactive-subagents](https://github.com/jordyvanvorselen/pi-interactive-subagents), itself forked from the tmux-only [amosblomqvist/pi-interactive-subagents](https://github.com/amosblomqvist/pi-interactive-subagents). The Rex backend's direct launch, exit, and steering approach is adapted from [GerritWanderer's Rex port](https://github.com/GerritWanderer/pi-interactive-subagents).
 
 ## License
 
