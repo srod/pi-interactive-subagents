@@ -80,6 +80,7 @@ import {
   steeringRefusal,
   lineageLabel,
   parseWindows,
+  appClients,
   placeAfter,
   rexBin,
 } from "../pi-extension/subagents/rex.ts";
@@ -3213,6 +3214,18 @@ describe("rex.ts", () => {
       { window_id: "w1", label: "Window ef34a14a", blocks: ["b1"] },
       { window_id: "w2", label: undefined, blocks: ["b2", "b3"] },
     ]);
+  });
+
+  it("mutes subagent tabs only in Rex app clients, not CLI connections", () => {
+    const out = JSON.stringify({
+      clients: [
+        { client_id: "client:cli", principal: { kind: "peer" } },
+        { client_id: "client:mac", info: { kind: "app", platform: "macos" } },
+        { client_id: "client:ipad", info: { kind: "app", platform: "ios" } },
+      ],
+    });
+    assert.deepEqual(appClients(out), ["client:mac", "client:ipad"]);
+    assert.deepEqual(appClients("{}"), []);
   });
 
   it("places a child window after its parent and the siblings already following it", () => {

@@ -146,6 +146,36 @@ export function placeAfter(
   return last;
 }
 
+/** Rex app clients, from `rex client ls --json`: the ones that can mute a tab. */
+export function appClients(output: string): string[] {
+  const clients = JSON.parse(output)?.clients;
+  if (!Array.isArray(clients)) return [];
+  return clients
+    .filter((c: any) => c?.info?.kind === "app" && typeof c.client_id === "string")
+    .map((c: any) => c.client_id);
+}
+
+/**
+ * Mute a subagent's tab in every connected Rex app, so its finish does not
+ * chime and badge: the parent reports the result. Needs Remote Control in the
+ * app's settings; without it, or with PI_SUBAGENT_REX_MUTE=0, the tab alerts.
+ */
+function muteRexTab(window: string): void {
+  if (process.env.PI_SUBAGENT_REX_MUTE === "0") return;
+  execFile(rexBin(), ["client", "ls", "--json"], { encoding: "utf8" }, (error, stdout) => {
+    if (error) return;
+    let clients: string[];
+    try {
+      clients = appClients(stdout);
+    } catch {
+      return;
+    }
+    for (const client of clients) {
+      execFile(rexBin(), ["do", "-C", client, "client.tab.mute", `window_id=${window}`, "muted=true"], () => {});
+    }
+  });
+}
+
 interface PendingLaunch {
   kind: "tab" | "pane";
   label: string;
@@ -216,7 +246,9 @@ export function launchRexSurface(surface: string, scriptPath: string): void {
   } catch {}
 
   const child = JSON.parse(output)?.window_id;
-  if (launch.kind !== "tab" || !launch.parentWindow || typeof child !== "string") return;
+  if (launch.kind !== "tab" || typeof child !== "string") return;
+  muteRexTab(child);
+  if (!launch.parentWindow) return;
   try {
     const windows = parseWindows(rex(["window", "ls", "-s", launch.anchor, "--json"]));
     const after = placeAfter(windows, launch.parentWindow, launch.siblingPrefix, child);

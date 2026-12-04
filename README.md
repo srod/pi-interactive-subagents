@@ -56,6 +56,7 @@ In a [Rex](https://www.superlogical.com/rex) terminal the extension drives the `
 - The extension learns that a sub-agent ended from Rex's process record, not from its screen. Closing a sub-agent's tab by hand ends its run with an error in the parent.
 - `subagent_message` pastes the message into the sub-agent only when its Pi status report says it is running and not waiting on a dialog. Otherwise the message is refused and nothing is typed.
 - After a Rex server restart, the parent comes back and reports its running sub-agents as cancelled. Their tabs come back as empty shells, which you close yourself.
+- A sub-agent's tab is muted in every connected Rex app, so its finish plays no sound: the parent reports the result. The tab still shows its status pill until it closes. Muting needs **Remote Control** turned on in the Rex app's settings (General); without it the tab alerts as before. Set `PI_SUBAGENT_REX_MUTE=0` to keep the sound. Split panes are never muted, since muting would silence the tab they share.
 - `PI_SUBAGENT_SPLIT_DIRECTION=down` splits below. `auto` splits right, and pane sizes are left to Rex.
 
 If your shell startup is slow and launch commands get dropped before the prompt is ready, raise the delay:
