@@ -1207,7 +1207,9 @@ describe("subagent discovery", () => {
     );
   });
 
-  it("bundled scout/researcher/worker all resolve as non-interactive (auto-exit)", () => {
+  // The bundled-agent tests run with an empty agent dir, so a user's own
+  // ~/.pi/agent/agents/worker.md cannot shadow the bundled one.
+  it("bundled scout/researcher/worker all resolve as non-interactive (auto-exit)", () => withIsolatedAgentEnv(() => {
     for (const name of ["scout", "researcher", "worker"]) {
       const defs = testApi.loadAgentDefaults(name);
       assert.ok(defs, `expected bundled agent ${name} to be discoverable`);
@@ -1217,9 +1219,9 @@ describe("subagent discovery", () => {
         `${name} should resolve as non-interactive (autonomous, auto-exit)`,
       );
     }
-  });
+  }));
 
-  it("worker is granted the spawning toolset restricted to scout and researcher", () => {
+  it("worker is granted the spawning toolset restricted to scout and researcher", () => withIsolatedAgentEnv(() => {
     const worker = testApi.loadAgentDefaults("worker");
     assert.ok(worker, "expected bundled worker to be discoverable");
     assert.deepEqual(worker.subagentAgents, ["scout", "researcher"]);
@@ -1231,15 +1233,15 @@ describe("subagent discovery", () => {
       assert.ok(tools.has(t), `expected spawning tool ${t} in worker allowlist`);
     }
     assert.ok(tools.has("bash"), "expected worker to keep bash");
-  });
+  }));
 
-  it("scout and researcher are not granted spawning tools", () => {
+  it("scout and researcher are not granted spawning tools", () => withIsolatedAgentEnv(() => {
     for (const name of ["scout", "researcher"]) {
       const defs = testApi.loadAgentDefaults(name);
       assert.ok(defs, `expected bundled agent ${name} to be discoverable`);
       assert.equal(defs.subagentAgents, undefined, `${name} should not declare subagent_agents`);
     }
-  });
+  }));
 
   it("getToolExtensionPath maps custom tools and skips built-ins", async () => {
     await withIsolatedAgentEnv(({ globalDir }) => {
