@@ -20,7 +20,8 @@
  * and refuses to type over an approval or question dialog.
  *
  * Inside the Herdr desktop app the same primitives go through herdr-core's
- * `hc` CLI instead; see herdr-desktop.ts.
+ * `hc` CLI instead; see herdr-desktop.ts. In a Rex terminal they go through
+ * the `rex` CLI; see rex.ts.
  */
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
@@ -39,6 +40,18 @@ import {
   sendDesktopCommand,
   sendDesktopMessage,
 } from "./herdr-desktop.ts";
+import {
+  closeRexSurface,
+  createRexSurface,
+  isPendingRexSurface,
+  isRexEnv,
+  launchRexSurface,
+  readRexScreen,
+  readRexScreenAsync,
+  rexExitState,
+  sendRexCommand,
+  sendRexMessage,
+} from "./rex.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -85,19 +98,29 @@ export function isHerdrAvailable(): boolean {
 }
 
 /**
+ * True when running in a Rex terminal with `rex` reachable, and not inside a
+ * Herdr TUI pane (the innermost multiplexer wins when Herdr runs inside Rex).
+ */
+export function isRexAvailable(): boolean {
+  return (
+    !isHerdrAvailable() && isRexEnv() && (!!process.env.REX_BIN_DIR?.trim() || hasCommand("rex"))
+  );
+}
+
+/**
  * True when running in a terminal of the Herdr desktop app with `hc`
- * reachable, and not inside a Herdr TUI pane (which wins when both apply).
+ * reachable, and not inside a Herdr TUI pane or Rex terminal.
  */
 export function isHerdrDesktopAvailable(): boolean {
-  return !isHerdrAvailable() && isHerdrDesktopEnv() && hasCommand("hc");
+  return !isHerdrAvailable() && !isRexAvailable() && isHerdrDesktopEnv() && hasCommand("hc");
 }
 
 export function isMuxAvailable(): boolean {
-  return isHerdrAvailable() || isHerdrDesktopAvailable();
+  return isHerdrAvailable() || isRexAvailable() || isHerdrDesktopAvailable();
 }
 
 export function muxSetupHint(): string {
-  return "Start pi in a terminal of the Herdr desktop app, or inside a Herdr pane (run `herdr`, then `pi`).";
+  return "Start pi in a Rex terminal, in a terminal of the Herdr desktop app, or inside a Herdr pane (run `herdr`, then `pi`).";
 }
 
 function requireHerdr(): void {
@@ -108,16 +131,16 @@ function requireHerdr(): void {
 
 /**
  * Whether a freshly created surface needs a pause for its shell to start
- * before the launch command is typed. Desktop surfaces run the launch script
- * directly, so there is nothing to wait for.
+ * before the launch command is typed. Desktop and Rex surfaces run the launch
+ * script directly, so there is nothing to wait for.
  */
 export function needsShellReadyDelay(): boolean {
-  return !isHerdrDesktopAvailable();
+  return !isHerdrDesktopAvailable() && !isRexAvailable();
 }
 
 function requireMux(): void {
   if (!isMuxAvailable()) {
-    throw new Error(`Herdr is required for subagents. ${muxSetupHint()}`);
+    throw new Error(`Herdr or Rex is required for subagents. ${muxSetupHint()}`);
   }
 }
 
@@ -443,6 +466,9 @@ export function planEvenSplits(layout: LayoutSnapshot): ResizeStep[] {
 export function createSurface(name: string): string {
   requireMux();
   if (isHerdrDesktopAvailable()) return createDesktopSurface(name, chooseSurfaceKind());
+  if (isRexAvailable()) {
+    return createRexSurface(name, chooseSurfaceKind(), chooseSplitDirection(undefined, ""));
+  }
 
   if (chooseSurfaceKind() === "tab") {
     const pane = createSurfaceTab(name);
@@ -573,6 +599,7 @@ export function getFocusedSurface(fromSurface?: string): string | null {
 export function sendCommand(surface: string, command: string): void {
   requireMux();
   if (isHerdrDesktopAvailable()) return sendDesktopCommand(surface, command);
+  if (isRexAvailable()) return sendRexCommand(surface, command);
   herdrJson(["pane", "run", surface, command]);
 }
 
@@ -586,6 +613,7 @@ export function sendCommand(surface: string, command: string): void {
 export function sendMessage(surface: string, message: string): void {
   requireMux();
   if (isHerdrDesktopAvailable()) return sendDesktopMessage(surface, message);
+  if (isRexAvailable()) return sendRexMessage(surface, message);
   try {
     herdrJson(["agent", "prompt", surface, message]);
   } catch (error: any) {
@@ -633,6 +661,10 @@ export function sendLongCommand(
     launchDesktopSurface(surface, scriptPath);
     return scriptPath;
   }
+  if (isRexAvailable() && isPendingRexSurface(surface)) {
+    launchRexSurface(surface, scriptPath);
+    return scriptPath;
+  }
 
   // Windows panes run PowerShell or cmd, which disagree about quoting an
   // executable path with spaces. A .cmd shim next to the script is typed as a
@@ -674,6 +706,7 @@ function readArgs(surface: string, lines: number): string[] {
 export function readScreen(surface: string, lines = 50): string {
   requireMux();
   if (isHerdrDesktopAvailable()) return readDesktopScreen(surface, lines);
+  if (isRexAvailable()) return readRexScreen(surface, lines);
   try {
     return execFileSync(herdrBin(), readArgs(surface, lines), {
       encoding: "utf8",
@@ -690,6 +723,7 @@ export function readScreen(surface: string, lines = 50): string {
 export async function readScreenAsync(surface: string, lines = 50): Promise<string> {
   requireMux();
   if (isHerdrDesktopAvailable()) return readDesktopScreenAsync(surface, lines);
+  if (isRexAvailable()) return readRexScreenAsync(surface, lines);
   try {
     const { stdout } = await execFileAsync(herdrBin(), readArgs(surface, lines), {
       encoding: "utf8",
@@ -706,6 +740,7 @@ export async function readScreenAsync(surface: string, lines = 50): Promise<stri
 export function closeSurface(surface: string): void {
   requireMux();
   if (isHerdrDesktopAvailable()) return closeDesktopSurface(surface);
+  if (isRexAvailable()) return closeRexSurface(surface);
   herdrJson(["pane", "close", surface]);
   rebalanceSurfaces();
 }
@@ -741,6 +776,20 @@ function interpretExitSidecar(data: any): PollResult {
   return { reason: "done", exitCode: 0 };
 }
 
+/** Consume the `.exit` sidecar of a session, if the error path wrote one. */
+function takeExitSidecar(sessionFile: string | undefined): PollResult | null {
+  if (!sessionFile) return null;
+  try {
+    const exitFile = `${sessionFile}.exit`;
+    if (!existsSync(exitFile)) return null;
+    const data = JSON.parse(readFileSync(exitFile, "utf-8"));
+    rmSync(exitFile, { force: true });
+    return interpretExitSidecar(data);
+  } catch {
+    return null;
+  }
+}
+
 export const __pollForExitTest__ = { interpretExitSidecar };
 export const __layoutTest__ = { planEvenSplits, chooseSplitDirection, chooseSurfaceKind };
 
@@ -767,16 +816,8 @@ export async function pollForExit(
     }
 
     // Fast path: check for .exit sidecar file (written by the error path)
-    if (options.sessionFile) {
-      try {
-        const exitFile = `${options.sessionFile}.exit`;
-        if (existsSync(exitFile)) {
-          const data = JSON.parse(readFileSync(exitFile, "utf-8"));
-          rmSync(exitFile, { force: true });
-          return interpretExitSidecar(data);
-        }
-      } catch {}
-    }
+    const sidecar = takeExitSidecar(options.sessionFile);
+    if (sidecar) return sidecar;
 
     // Check Claude sentinel file (written by plugin Stop hook)
     if (options.sentinelFile) {
@@ -788,10 +829,24 @@ export async function pollForExit(
     }
 
     // Slow path: read terminal screen for sentinel (crash detection).
-    // Desktop terminals end with their launch script, so herdr-core's record
-    // says when; the screen only supplies pi's exit code.
+    // Desktop and Rex terminals end with their launch script, so the
+    // multiplexer's record says when; the screen only supplies pi's exit code.
     try {
-      if (isHerdrDesktopAvailable()) {
+      if (isRexAvailable()) {
+        const state = await rexExitState(surface);
+        if ("gone" in state) {
+          return takeExitSidecar(options.sessionFile) ?? {
+            reason: "error",
+            exitCode: 1,
+            errorMessage: "The subagent's Rex tab was closed before the subagent finished.",
+          };
+        }
+        if (state.finished) {
+          const screen = await readScreenAsync(surface, 5).catch(() => "");
+          const match = screen.match(/__SUBAGENT_DONE_(\d+)__/);
+          return { reason: "sentinel", exitCode: match ? parseInt(match[1], 10) : state.exitCode };
+        }
+      } else if (isHerdrDesktopAvailable()) {
         const state = await desktopExitState(surface);
         if (state.finished) {
           const screen = await readScreenAsync(surface, 5).catch(() => "");
@@ -807,16 +862,8 @@ export async function pollForExit(
       }
     } catch {
       // Surface may have been destroyed — check if .exit file appeared in the meantime
-      if (options.sessionFile) {
-        try {
-          const exitFile = `${options.sessionFile}.exit`;
-          if (existsSync(exitFile)) {
-            const data = JSON.parse(readFileSync(exitFile, "utf-8"));
-            rmSync(exitFile, { force: true });
-            return interpretExitSidecar(data);
-          }
-        } catch {}
-      }
+      const late = takeExitSidecar(options.sessionFile);
+      if (late) return late;
     }
 
     const elapsed = Math.floor((Date.now() - start) / 1000);

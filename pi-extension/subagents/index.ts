@@ -552,7 +552,7 @@ function muxUnavailableResult() {
     content: [
       {
         type: "text" as const,
-        text: `Subagents require Herdr. ${muxSetupHint()}`,
+        text: `Subagents require Herdr or Rex. ${muxSetupHint()}`,
       },
     ],
     details: { error: "herdr not available" },
@@ -1054,7 +1054,7 @@ function steerSubagent(
   } catch (error: any) {
     return {
       error:
-        `Failed to deliver message to subagent "${running.name}" via Herdr: ` +
+        `Failed to deliver message to subagent "${running.name}": ` +
         `${error?.message ?? String(error)}`,
     };
   }

@@ -68,6 +68,18 @@ import {
   terminalName,
   uniqueTerminalName,
 } from "../pi-extension/subagents/herdr-desktop.ts";
+import {
+  createArgs,
+  createdBlock,
+  exitStateOf as rexExitStateOf,
+  isBlockGone,
+  isRexEnv,
+  steeringRefusal,
+  lineageLabel,
+  parseWindows,
+  placeAfter,
+  rexBin,
+} from "../pi-extension/subagents/rex.ts";
 
 // --- Helpers ---
 
@@ -2576,13 +2588,16 @@ describe("subagent status renderer", () => {
 });
 
 describe("subagent startup delay", () => {
-  // The delay only applies outside the Herdr desktop app, which these tests may run in.
+  // The delay only applies outside the Herdr desktop app and Rex, which these tests may run in.
   const originalTerminalId = process.env.HC_TERMINAL_ID;
+  const originalRexBlock = process.env.REX_BLOCK;
   beforeEach(() => {
     delete process.env.HC_TERMINAL_ID;
+    delete process.env.REX_BLOCK;
   });
   after(() => {
     if (originalTerminalId != null) process.env.HC_TERMINAL_ID = originalTerminalId;
+    if (originalRexBlock != null) process.env.REX_BLOCK = originalRexBlock;
   });
 
   it("defaults to 500ms when no env var is set", () => {
@@ -2923,6 +2938,97 @@ describe("herdr.ts", () => {
       // Inside single quotes, everything is literal
       assert.ok(escaped.includes("$world"));
     });
+  });
+});
+
+describe("rex.ts", () => {
+  it("detects a Rex terminal by the REX_BLOCK Rex exports", () => {
+    assert.equal(isRexEnv({ REX_BLOCK: "block:01a" }), true);
+    assert.equal(isRexEnv({ REX_BLOCK: " " }), false);
+    assert.equal(isRexEnv({ TERM_PROGRAM: "rex" }), false);
+  });
+
+  it("finds rex in REX_BIN_DIR, an override, or PATH", () => {
+    assert.equal(rexBin({ REX_BIN_DIR: "/opt/Rex Server/MacOS" }), "/opt/Rex Server/MacOS/rex");
+    assert.equal(rexBin({ REX_BIN_DIR: "/opt/r", PI_SUBAGENT_REX_BIN: "/x/rex" }), "/x/rex");
+    assert.equal(rexBin({}), "rex");
+  });
+
+  const launch = ["--focus=false", "--keep-open", "--interactive", "--cwd", "/repo", "--json", "--", "bash", "/s.sh"];
+
+  it("starts a top-level subagent's own window on its launch script, kept open, without focus", () => {
+    assert.deepEqual(
+      createArgs({ kind: "tab", label: "scout", anchor: "block:1", cwd: "/repo", direction: "right", argv: ["bash", "/s.sh"] }),
+      ["window", "new", "-s", "block:1", "scout", ...launch],
+    );
+  });
+
+  it("splits a nested subagent off its parent's block", () => {
+    assert.deepEqual(
+      createArgs({ kind: "pane", label: "scout", anchor: "block:1", cwd: "/repo", direction: "down", argv: ["bash", "/s.sh"] }),
+      ["split", "-b", "block:1", "--split=below", "--label", "scout", ...launch],
+    );
+  });
+
+  it("reads a block's exit from Rex's process record", () => {
+    assert.deepEqual(rexExitStateOf({ last_exit: null }), { finished: false });
+    assert.deepEqual(rexExitStateOf({ last_exit: { exit_code: 3 } }), { finished: true, exitCode: 3 });
+    assert.deepEqual(rexExitStateOf({ last_exit: { exit_code: -1 } }), { finished: true, exitCode: 1 });
+    assert.throws(() => rexExitStateOf({}), /Malformed/);
+  });
+
+  it("tells a closed block from a failing CLI", () => {
+    assert.equal(isBlockGone(new Error('block target "block:9" not found: no open block')), true);
+    assert.equal(isBlockGone(new Error("no Rex server is running")), false);
+  });
+
+  it("steers a subagent only when its status says an agent is running and not on a dialog", () => {
+    const pi = (state: string, extra = {}) => ({ app: "pi", effective_app: "pi", state, ...extra });
+    assert.equal(steeringRefusal([pi("working")]), null);
+    assert.equal(steeringRefusal([pi("idle")]), null, "ask_question leaves the child idle");
+    assert.match(steeringRefusal([pi("blocked", { kind: "permission" })])!, /permission dialog/);
+    assert.match(steeringRefusal([pi("error")])!, /error/);
+    assert.match(steeringRefusal([])!, /no status report/);
+    assert.match(
+      steeringRefusal([{ app: "cargo", state: "working" }])!,
+      /no status report/,
+      "another program's record does not vouch for the agent",
+    );
+  });
+
+  it("reads the new block id from window new and split output", () => {
+    assert.equal(createdBlock('{"window_id":"window:2","block_ids":["block:3"]}'), "block:3");
+    assert.equal(createdBlock('{"anchor_id":"block:1","block_ids":["block:4"]}'), "block:4");
+    assert.throws(() => createdBlock('{"block_ids":[]}'), /Unexpected rex output/);
+  });
+
+  it("names a subagent after its parent, or marks it as a child of an unnamed one", () => {
+    assert.equal(lineageLabel("scout", "auth-fix"), "auth-fix › scout");
+    assert.equal(lineageLabel("scout", undefined), "↳ scout");
+    assert.equal(lineageLabel(" ", undefined), "↳ subagent");
+  });
+
+  it("finds the window holding a block and its label", () => {
+    const windows = parseWindows(
+      JSON.stringify({
+        windows: [
+          { window_id: "w1", label: "Window ef34a14a", layers: [{ blocks: [{ block_id: "b1" }] }] },
+          { window_id: "w2", layers: [{ blocks: [{ block_id: "b2" }, { block_id: "b3" }] }] },
+        ],
+      }),
+    );
+    assert.deepEqual(windows, [
+      { window_id: "w1", label: "Window ef34a14a", blocks: ["b1"] },
+      { window_id: "w2", label: undefined, blocks: ["b2", "b3"] },
+    ]);
+  });
+
+  it("places a child window after its parent and the siblings already following it", () => {
+    const w = (window_id: string, label: string) => ({ window_id, label, blocks: [] });
+    const tabs = [w("p", "main"), w("c1", "main › a"), w("c2", "main › b"), w("x", "other"), w("c3", "main › c")];
+    assert.equal(placeAfter(tabs, "p", "main › ", "new"), "c2", "stops at the first non-sibling");
+    assert.equal(placeAfter(tabs, "x", "other › ", "new"), "x", "no siblings yet");
+    assert.equal(placeAfter(tabs, "gone", "main › ", "new"), undefined);
   });
 });
 

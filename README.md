@@ -46,6 +46,18 @@ In the Herdr desktop app (`herdr-app`), terminals run in herdr-core and the exte
 - The extension learns that a sub-agent ended from herdr-core, not from its screen. The pane closes when the sub-agent exits.
 - The app chooses the split side, so `PI_SUBAGENT_SPLIT_DIRECTION` and the even pane sizing apply to the TUI only.
 
+### Rex
+
+In a [Rex](https://www.superlogical.com/rex) terminal the extension drives the `rex` CLI. It detects Rex by `REX_BLOCK` and finds `rex` through `REX_BIN_DIR` or `PATH` (override with `PI_SUBAGENT_REX_BIN`). When pi runs in a Herdr TUI pane inside Rex, the Herdr path applies.
+
+- A sub-agent of the main session gets a new Rex window (tab) in the parent's session. A nested sub-agent splits its parent's block. Neither moves your focus.
+- Rex does not track which terminal started which, so the lineage is in the labels and the tab order. A sub-agent is labelled `parent › name`, or `↳ name` when the parent's tab still has Rex's default `Window <id>` label. Its tab is placed right after its parent's tab and any siblings already there.
+- Nothing is typed into a shell. The block starts on the launch script, through your interactive login shell, so it sees your usual `PATH` and version managers. The shell-ready delay does not apply.
+- The extension learns that a sub-agent ended from Rex's process record, not from its screen. Closing a sub-agent's tab by hand ends its run with an error in the parent.
+- `subagent_message` pastes the message into the sub-agent only when its Pi status report says it is running and not waiting on a dialog. Otherwise the message is refused and nothing is typed.
+- After a Rex server restart, the parent comes back and reports its running sub-agents as cancelled. Their tabs come back as empty shells, which you close yourself.
+- `PI_SUBAGENT_SPLIT_DIRECTION=down` splits below. `auto` splits right, and pane sizes are left to Rex.
+
 If your shell startup is slow and launch commands get dropped before the prompt is ready, raise the delay:
 
 ```bash
@@ -207,13 +219,14 @@ Status display is configured via `config.json` in the extension directory (copy 
 - [pi](https://github.com/badlogic/pi-mono)
 - [Herdr](https://herdr.dev) 0.9 or later. The extension drives the `herdr` CLI and needs `HERDR_ENV=1`, which Herdr sets in every pane it manages.
 - Or the Herdr desktop app, with `hc` on your `PATH`. The extension needs `HC_TERMINAL_ID`, which herdr-core sets in every terminal.
+- Or Rex. The extension needs `REX_BLOCK`, which Rex sets in every terminal.
 
 ```bash
 herdr        # open or attach the Herdr session
 pi           # start pi inside a Herdr pane
 ```
 
-In the desktop app, start `pi` in any of its terminals. Running pi outside Herdr disables the `subagent` tools with a setup hint.
+In the desktop app or Rex, start `pi` in any of its terminals. Running pi outside Herdr or Rex disables the `subagent` tools with a setup hint.
 
 ## Acknowledgements
 
