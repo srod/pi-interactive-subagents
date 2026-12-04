@@ -1109,6 +1109,18 @@ describe("subagent discovery", () => {
     });
   });
 
+  it("loads extensions from frontmatter as a list", async () => {
+    await withIsolatedAgentEnv(async ({ projectAgentsDir }) => {
+      writeAgentFile(
+        projectAgentsDir,
+        "extensions-test-agent",
+        ["name: extensions-test-agent", "extensions: npm:@acme/pi-provider, ~/ext.ts"].join("\n"),
+      );
+      const loaded = testApi.loadAgentDefaults("extensions-test-agent");
+      assert.deepEqual(loaded?.extensions, ["npm:@acme/pi-provider", "~/ext.ts"]);
+    });
+  });
+
   it("loads explicit interactive flag from frontmatter", async () => {
     await withIsolatedAgentEnv(async ({ projectAgentsDir }) => {
       writeAgentFile(
@@ -1467,6 +1479,45 @@ describe("subagent discovery", () => {
         { artifactDir: d, name: "fork" },
       );
       assert.deepEqual(parts, []);
+    });
+  });
+
+  // An extension-registered provider (e.g. a proxy's `cliproxyapi`) is gone
+  // under `--no-extensions`, so a sandboxed child on it fails "Model not found".
+  it("applySandboxToParts loads an agent's extensions into a sandboxed child", () => {
+    withTempDir((d) => {
+      const parts: string[] = [];
+      testApi.applySandboxToParts(
+        parts,
+        {
+          agent: "nester",
+          toolAllowlist: "read",
+          model: "cliproxyapi/claude-sonnet",
+          thinking: null,
+          systemPromptMode: null,
+          identity: null,
+          spawnable: null,
+          extensions: ["/opt/provider-pkg"],
+          autoExit: true,
+          cwd: null,
+          agentDir: null,
+        },
+        { artifactDir: d, name: "nester" },
+      );
+      const at = parts.indexOf(shellEscape("/opt/provider-pkg"));
+      assert.ok(at > 0 && parts[at - 1] === "-e", "expected the agent's extension passed with -e");
+    });
+  });
+
+  it("resolveAgentExtension maps npm: to the installed package and expands ~", () => {
+    withTempDir((agentDir) => {
+      const installed = join(agentDir, "npm", "node_modules", "@acme", "pi-provider");
+      mkdirSync(installed, { recursive: true });
+      assert.equal(testApi.resolveAgentExtension("npm:@acme/pi-provider", agentDir), installed);
+      assert.equal(testApi.resolveAgentExtension("npm:@acme/pi-provider@1.2.3", agentDir), installed);
+      assert.equal(testApi.resolveAgentExtension("npm:@acme/missing", agentDir), "npm:@acme/missing");
+      assert.equal(testApi.resolveAgentExtension("~/ext.ts", agentDir), join(process.env.HOME ?? "", "ext.ts"));
+      assert.equal(testApi.resolveAgentExtension("/abs/ext.ts", agentDir), "/abs/ext.ts");
     });
   });
 

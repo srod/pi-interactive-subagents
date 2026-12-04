@@ -108,6 +108,8 @@ export interface SubagentLoadout {
   identity: string | null;
   /** Agents this subagent was allowed to spawn (for PI_SUBAGENT_ALLOWED). */
   spawnable: string[] | null;
+  /** Resolved `extensions` entries passed with -e when sandboxed; absent in older snapshots. */
+  extensions?: string[] | null;
   /** Whether the agent auto-exits (informational; resume forces autonomous). */
   autoExit: boolean;
   /** Working directory the subagent ran in, or null. */

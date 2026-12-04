@@ -131,6 +131,8 @@ interface AgentDefaults {
    * the PI_SUBAGENT_ALLOWED env var.
    */
   subagentAgents?: string[];
+  /** Extensions loaded into a sandboxed child on top of the tool-backing ones. */
+  extensions?: string[];
   autoExit?: boolean;
   interactive?: boolean;
   systemPromptMode?: "append" | "replace";
@@ -251,6 +253,21 @@ function getToolExtensionPath(tool: string): string | undefined {
  * Returns undefined when the package is absent or the child is not on an
  * Anthropic OAuth model, so nothing changes for API-key or other providers.
  */
+/**
+ * Resolve an `extensions` frontmatter entry to what the child's `-e` gets.
+ * `npm:<name>` maps to the copy installed in the agent dir, so pi does not
+ * reinstall it into its `-e` cache on every launch; anything else is a path.
+ */
+function resolveAgentExtension(entry: string, agentDir: string): string {
+  if (entry.startsWith("npm:")) {
+    const name = entry.slice(4).replace(/(?!^)@[^/]*$/, "");
+    const installed = join(agentDir, "npm", "node_modules", name);
+    return existsSync(installed) ? installed : entry;
+  }
+  if (entry === "~" || entry.startsWith("~/")) return join(homedir(), entry.slice(1));
+  return entry;
+}
+
 function getProviderAuthExtensionPath(model: string | null | undefined): string | undefined {
   if (!model?.startsWith("anthropic/")) return undefined;
 
@@ -336,6 +353,7 @@ function parseAgentDefinition(content: string, fallbackName: string): AgentDefin
     skills: getFrontmatterValue(frontmatter, "skill") ?? getFrontmatterValue(frontmatter, "skills"),
     thinking: getFrontmatterValue(frontmatter, "thinking"),
     subagentAgents: parseCommaList(getFrontmatterValue(frontmatter, "subagent_agents")),
+    extensions: parseCommaList(getFrontmatterValue(frontmatter, "extensions")),
     autoExit: parseOptionalBoolean(getFrontmatterValue(frontmatter, "auto-exit")),
     interactive: parseOptionalBoolean(getFrontmatterValue(frontmatter, "interactive")),
     sessionMode: parseSessionMode(getFrontmatterValue(frontmatter, "session-mode")),
@@ -915,6 +933,7 @@ function applySandboxToParts(
     }
     const authExtPath = getProviderAuthExtensionPath(loadout.model);
     if (authExtPath) extPaths.add(authExtPath);
+    for (const extPath of loadout.extensions ?? []) extPaths.add(extPath);
     for (const extPath of extPaths) {
       parts.push("-e", shellEscape(extPath));
     }
@@ -1176,6 +1195,7 @@ export const __test__ = {
   resolveEffectiveInteractive,
   buildSubagentToolAllowlist,
   applySandboxToParts,
+  resolveAgentExtension,
   buildPiPromptArgs,
   formatWidgetRightLabel,
   observeRunningSubagent,
@@ -1392,6 +1412,7 @@ async function launchSubagent(
     systemPromptMode: systemPromptMode ?? null,
     identity: identityInSystemPrompt ? identity : null,
     spawnable: agentDefs?.subagentAgents ?? null,
+    extensions: agentDefs?.extensions?.map((entry) => resolveAgentExtension(entry, resolvedAgentDir ?? getAgentConfigDir())) ?? null,
     autoExit: agentDefs?.autoExit ?? false,
     cwd: effectiveCwd ?? null,
     agentDir: resolvedAgentDir,
