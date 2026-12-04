@@ -1,15 +1,16 @@
 {
-  "name": "@jordyvanvorselen/pi-interactive-subagents",
-  "version": "1.2.0",
-  "description": "Interactive subagents for pi - spawn, orchestrate, and manage sub-agent sessions in Herdr panes",
+  "name": "@srod/pi-interactive-subagents",
+  "version": "1.3.0",
+  "description": "Interactive subagents for pi - spawn, orchestrate, and manage sub-agent sessions in Herdr and Rex panes",
   "keywords": [
     "pi-package"
   ],
   "license": "MIT",
-  "author": "Amos Blomqvist",
+  "author": "Rodolphe Stoclin",
+  "contributors": ["HazAT", "Amos Blomqvist", "Jordy van Vorselen"],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jordyvanvorselen/pi-interactive-subagents.git"
+    "url": "git+https://github.com/srod/pi-interactive-subagents.git"
   },
   "type": "module",
   "scripts": {
