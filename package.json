@@ -1,6 +1,6 @@
 {
   "name": "@srod/pi-interactive-subagents",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Interactive subagents for pi in Herdr and Rex panes: spawn, steer and resume sub-agent sessions, nested and in parallel",
   "keywords": [
     "pi-package",
@@ -11,7 +11,11 @@
   ],
   "license": "MIT",
   "author": "Rodolphe Stoclin",
-  "contributors": ["HazAT", "Amos Blomqvist", "Jordy van Vorselen"],
+  "contributors": [
+    "HazAT",
+    "Amos Blomqvist",
+    "Jordy van Vorselen"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/srod/pi-interactive-subagents.git"
