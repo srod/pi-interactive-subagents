@@ -1,9 +1,13 @@
 {
   "name": "@srod/pi-interactive-subagents",
   "version": "1.3.0",
-  "description": "Interactive subagents for pi - spawn, orchestrate, and manage sub-agent sessions in Herdr and Rex panes",
+  "description": "Interactive subagents for pi in Herdr and Rex panes: spawn, steer and resume sub-agent sessions, nested and in parallel",
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "subagents",
+    "herdr",
+    "rex",
+    "multiplexer"
   ],
   "license": "MIT",
   "author": "Rodolphe Stoclin",
