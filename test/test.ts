@@ -1,4 +1,4 @@
-import { describe, it, before, after, beforeEach } from "node:test";
+import { describe, it, before, after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -54,6 +54,9 @@ import {
   shouldAutoExitOnAgentEnd,
   findLatestAssistantError,
   runningChildrenCount,
+  runningBackgroundJobsCount,
+  backgroundWaitMs,
+  BACKGROUND_SETTLE_MS,
 } from "../pi-extension/subagents/subagent-done.ts";
 import subagentDoneExtension from "../pi-extension/subagents/subagent-done.ts";
 import safeBashExtension from "../pi-extension/subagents/tools/safe-bash.ts";
@@ -1754,6 +1757,142 @@ describe("subagent-done.ts", () => {
       withGlobal(() => -1, () => assert.equal(runningChildrenCount(), 0));
       withGlobal(() => "two", () => assert.equal(runningChildrenCount(), 0));
       withGlobal(() => { throw new Error("boom"); }, () => assert.equal(runningChildrenCount(), 0));
+    });
+  });
+
+  describe("background jobs at agent_end", () => {
+    const JOBS = Symbol.for("pi-background.running");
+    let jobs = 0;
+    let prevJobs: unknown;
+    let restoreEnv: () => void;
+    let dir: string;
+
+    function start(settings: unknown = {}) {
+      const handlers = new Map<string, Array<(...args: any[]) => void>>();
+      const api = {
+        on(event: string, handler: (...args: any[]) => void) {
+          if (!handlers.has(event)) handlers.set(event, []);
+          handlers.get(event)!.push(handler);
+        },
+        registerTool() {}, registerCommand() {}, registerMessageRenderer() {}, registerShortcut() {},
+        sendUserMessage() {}, sendMessage() {}, getAllTools() { return []; },
+        getSettings() { return settings; },
+      } as any;
+      subagentDoneExtension(api);
+      const ctx = { shutdowns: 0, idle: true, shutdown() { this.shutdowns++; }, isIdle() { return this.idle; }, hasPendingMessages() { return false; } };
+      const emit = (event: string, ...args: any[]) => (handlers.get(event) ?? []).forEach((h) => h(...args));
+      const endTurn = (stopReason = "stop") =>
+        emit("agent_end", { messages: [{ role: "assistant", stopReason, errorMessage: "overloaded" }] }, ctx);
+      emit("agent_start");
+      return { ctx, emit, endTurn };
+    }
+
+    beforeEach(() => {
+      dir = createTestDir();
+      const saved = { session: process.env.PI_SUBAGENT_SESSION, autoExit: process.env.PI_SUBAGENT_AUTO_EXIT };
+      process.env.PI_SUBAGENT_SESSION = join(dir, "s.jsonl");
+      process.env.PI_SUBAGENT_AUTO_EXIT = "1";
+      prevJobs = (globalThis as any)[JOBS];
+      jobs = 0;
+      (globalThis as any)[JOBS] = () => jobs;
+      mock.timers.enable({ apis: ["setInterval", "Date"] });
+      restoreEnv = () => {
+        restoreEnvVar("PI_SUBAGENT_SESSION", saved.session);
+        restoreEnvVar("PI_SUBAGENT_AUTO_EXIT", saved.autoExit);
+      };
+    });
+
+    function cleanup() {
+      mock.timers.reset();
+      (globalThis as any)[JOBS] = prevJobs;
+      restoreEnv();
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    it("stays open while a job runs, and the job's wake turn closes it when it ends", () => {
+      try {
+        const { ctx, emit, endTurn } = start();
+        jobs = 1;
+        endTurn();
+        mock.timers.tick(5 * 60_000);
+        assert.equal(ctx.shutdowns, 0, "a running job keeps the subagent open");
+
+        jobs = 0;
+        emit("agent_start");
+        mock.timers.tick(60 * 60_000);
+        assert.equal(ctx.shutdowns, 0, "the wake turn is still running");
+        endTurn();
+        assert.equal(ctx.shutdowns, 1);
+        assert.ok(!existsSync(`${process.env.PI_SUBAGENT_SESSION}.exit`));
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("closes once no job and no turn are left for the settle time, even without a wake", () => {
+      try {
+        const { ctx, endTurn } = start();
+        jobs = 1;
+        endTurn();
+        jobs = 0;
+        mock.timers.tick(BACKGROUND_SETTLE_MS);
+        assert.equal(ctx.shutdowns, 0);
+        mock.timers.tick(BACKGROUND_SETTLE_MS);
+        assert.equal(ctx.shutdowns, 1);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("gives up at background.exitWait and tells the parent the jobs were stopped", () => {
+      try {
+        const { ctx, endTurn } = start({ background: { exitWait: 2 } });
+        jobs = 2;
+        endTurn();
+        mock.timers.tick(119_000);
+        assert.equal(ctx.shutdowns, 0);
+        mock.timers.tick(2_000);
+        assert.equal(ctx.shutdowns, 1);
+        const exit = JSON.parse(readFileSync(`${process.env.PI_SUBAGENT_SESSION}.exit`, "utf-8"));
+        assert.equal(exit.type, "error");
+        assert.match(exit.errorMessage, /2 background job\(s\)/);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("an error turn exits at once, without waiting for its jobs", () => {
+      try {
+        const { ctx, endTurn } = start();
+        jobs = 1;
+        endTurn("error");
+        assert.equal(ctx.shutdowns, 1);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("reads the wait from pi-background's exitWait (minutes, 0 = no limit)", () => {
+      try {
+        assert.equal(backgroundWaitMs(undefined), 30 * 60_000);
+        assert.equal(backgroundWaitMs({ background: { exitWait: 5 } }), 5 * 60_000);
+        assert.equal(backgroundWaitMs({ background: { exitWait: 0 } }), Infinity);
+        assert.equal(backgroundWaitMs({ background: { exitWait: -1 } }), 30 * 60_000);
+        assert.equal(backgroundWaitMs({ background: { exitWait: "10" } }), 30 * 60_000);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("counts pi-background's running jobs, 0 without it", () => {
+      try {
+        jobs = 3;
+        assert.equal(runningBackgroundJobsCount(), 3);
+        (globalThis as any)[JOBS] = undefined;
+        assert.equal(runningBackgroundJobsCount(), 0);
+      } finally {
+        cleanup();
+      }
     });
   });
 

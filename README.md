@@ -173,6 +173,7 @@ Notes:
 
 - **Manual input does not strand an auto-exit sub-agent.** If a human types into the pane, the session still closes once that turn completes normally — only an escape/abort leaves it open.
 - **Auto-exit is suppressed while work is in flight:** the session parks as `waiting` instead of exiting when an `ask_question` is still unanswered, or when the agent's own child sub-agents are still running (a worker can stop after dispatching children and stays open until the last result returns).
+- **Background jobs keep the session open too.** With [pi-background](https://www.npmjs.com/package/pi-background) loaded, a turn that ends while a `bg_run` job (or a `bash` command moved to the background) still runs parks the session instead of killing the job. The job's exit starts a new turn, and that turn's end closes the session. It closes anyway if no job is left and no turn starts within 10 s. After pi-background's `background.exitWait` (30 minutes by default, `0` for no limit) it closes, stopping the jobs, and reports an error to the parent. An error turn exits right away.
 
 ### interactive
 

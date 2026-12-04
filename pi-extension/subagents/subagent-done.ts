@@ -11,6 +11,9 @@
  * signal the parent's watcher picks up, parks the session in a "waiting" state
  * (auto-exit is suppressed for that turn via `awaitingAnswer`), and the parent
  * replies with subagent_message — which lands as the subagent's next turn.
+ *
+ * A turn that ends with pi-background jobs still running also parks: the job's
+ * exit wakes the session for another turn, and only that turn's end closes it.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
@@ -38,7 +41,20 @@ export function shouldMarkUserTookOver(agentStarted: boolean): boolean {
  * standalone session), so those agents auto-exit exactly as before.
  */
 export function runningChildrenCount(): number {
-  const fn = (globalThis as any)[Symbol.for("pi-subagents/running-children-count")];
+  return readGlobalCount("pi-subagents/running-children-count");
+}
+
+/**
+ * Number of pi-background jobs (`bg_run`, or a `bash` command moved to the
+ * background) still running in this process. Shutting the session down stops
+ * them, so a subagent must not auto-exit while any run. 0 without pi-background.
+ */
+export function runningBackgroundJobsCount(): number {
+  return readGlobalCount("pi-background.running");
+}
+
+function readGlobalCount(key: string): number {
+  const fn = (globalThis as any)[Symbol.for(key)];
   if (typeof fn !== "function") return 0;
   try {
     const n = fn();
@@ -46,6 +62,22 @@ export function runningChildrenCount(): number {
   } catch {
     return 0;
   }
+}
+
+export const BACKGROUND_POLL_MS = 2_000;
+/** How long no job and no turn must last before a parked session closes without a wake. */
+export const BACKGROUND_SETTLE_MS = 10_000;
+const DEFAULT_BACKGROUND_WAIT_MINUTES = 30;
+
+/**
+ * How long a parked subagent waits for its background jobs, read from
+ * pi-background's own `background.exitWait` (minutes, 0 = no limit) so the
+ * subagent and `pi -p` give up at the same point.
+ */
+export function backgroundWaitMs(settings: unknown): number {
+  const minutes = (settings as { background?: { exitWait?: unknown } } | undefined)?.background?.exitWait;
+  if (typeof minutes !== "number" || minutes < 0) return DEFAULT_BACKGROUND_WAIT_MINUTES * 60_000;
+  return minutes === 0 ? Infinity : minutes * 60_000;
 }
 
 export function shouldAutoExitOnAgentEnd(
@@ -215,7 +247,74 @@ export default function (pi: ExtensionAPI) {
     recorder.beforeAgentStart();
   });
 
+  let backgroundWait: ReturnType<typeof setInterval> | undefined;
+  const stopBackgroundWait = () => {
+    clearInterval(backgroundWait);
+    backgroundWait = undefined;
+  };
+
+  function exit(ctx: { shutdown(): void }, errorInfo: SubagentErrorInfo | null) {
+    // Surface stopReason: "error" turns (auto-retry exhausted, provider
+    // overload, etc.) to the parent via the .exit sidecar so the watcher
+    // can report a clear failure with the underlying error message.
+    // Without this the parent would only see exit code 0 and a stale
+    // assistant message, mistaking the crash for a successful completion.
+    const sessionFile = process.env.PI_SUBAGENT_SESSION;
+    if (errorInfo && sessionFile) {
+      try {
+        writeFileSync(
+          `${sessionFile}.exit`,
+          JSON.stringify({
+            type: "error",
+            errorMessage: errorInfo.errorMessage,
+            stopReason: errorInfo.stopReason,
+          }),
+        );
+      } catch {
+        // Best effort — even without the sidecar, watcher's session-file
+        // fallback can still recover the errorMessage.
+      }
+    }
+
+    recorder.agentEndDone();
+    ctx.shutdown();
+  }
+
+  // A job's exit normally wakes the session for another turn, which stops this
+  // wait at agent_start. Close anyway once no job and no turn are left, or at
+  // the deadline, so a job that never ends cannot hold the subagent open.
+  function waitForBackgroundJobs(ctx: { shutdown(): void; isIdle(): boolean; hasPendingMessages(): boolean }) {
+    const waitMs = backgroundWaitMs(pi.getSettings());
+    const deadline = Date.now() + waitMs;
+    let settledSince: number | undefined;
+    backgroundWait = setInterval(() => {
+      if (!ctx.isIdle() || ctx.hasPendingMessages()) {
+        settledSince = undefined;
+        return;
+      }
+      const jobs = runningBackgroundJobsCount();
+      if (jobs > 0 && Date.now() >= deadline) {
+        stopBackgroundWait();
+        exit(ctx, {
+          errorMessage: `The subagent ended its turn, then waited ${Math.round(waitMs / 60_000)} minutes for ${jobs} background job(s) that were still running; closing the session stopped them.`,
+          stopReason: "error",
+        });
+        return;
+      }
+      if (jobs > 0) {
+        settledSince = undefined;
+        return;
+      }
+      settledSince ??= Date.now();
+      if (Date.now() - settledSince < BACKGROUND_SETTLE_MS) return;
+      stopBackgroundWait();
+      exit(ctx, null);
+    }, BACKGROUND_POLL_MS);
+    backgroundWait.unref?.();
+  }
+
   pi.on("agent_start", () => {
+    stopBackgroundWait();
     agentStarted = true;
     // A new turn is starting — any pending ask_question has now been answered
     // (or superseded), so let auto-exit resume normally when this turn ends.
@@ -230,7 +329,9 @@ export default function (pi: ExtensionAPI) {
     //  - runningChildrenCount(): this subagent spawned its own children and is
     //    waiting for their results (delivered as steered turns). Exiting now
     //    would strand those children and drop their results.
-    // In both cases the session parks as `waiting` and resumes when the next
+    //  - background jobs: shutting down would kill them; their exit wakes the
+    //    session for the turn that reads them. An error turn exits anyway.
+    // In each case the session parks as `waiting` and resumes when the next
     // turn lands.
     const hasPendingChildren = runningChildrenCount() > 0;
     const shouldExit =
@@ -238,37 +339,15 @@ export default function (pi: ExtensionAPI) {
       !hasPendingChildren &&
       autoExit &&
       shouldAutoExitOnAgentEnd(userTookOver, messages);
+    const errorInfo = findLatestAssistantError(messages);
 
-    if (shouldExit) {
-      // Surface stopReason: "error" turns (auto-retry exhausted, provider
-      // overload, etc.) to the parent via the .exit sidecar so the watcher
-      // can report a clear failure with the underlying error message.
-      // Without this the parent would only see exit code 0 and a stale
-      // assistant message, mistaking the crash for a successful completion.
-      const errorInfo = findLatestAssistantError(messages);
-      const sessionFile = process.env.PI_SUBAGENT_SESSION;
-      if (errorInfo && sessionFile) {
-        try {
-          writeFileSync(
-            `${sessionFile}.exit`,
-            JSON.stringify({
-              type: "error",
-              errorMessage: errorInfo.errorMessage,
-              stopReason: errorInfo.stopReason,
-            }),
-          );
-        } catch {
-          // Best effort — even without the sidecar, watcher's session-file
-          // fallback can still recover the errorMessage.
-        }
-      }
-
-      recorder.agentEndDone();
-      ctx.shutdown();
+    if (shouldExit && (errorInfo || runningBackgroundJobsCount() === 0)) {
+      exit(ctx, errorInfo);
       return;
     }
 
     recorder.agentEndWaiting();
+    if (shouldExit) waitForBackgroundJobs(ctx);
     if (autoExit) {
       // Reset any recorded manual input marker. Auto-exit is decided by whether
       // the latest agent turn completed normally, not by who initiated it.
@@ -317,6 +396,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_shutdown", (event) => {
+    stopBackgroundWait();
     recorder.sessionShutdown((event as any).reason);
   });
 
