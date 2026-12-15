@@ -1862,12 +1862,30 @@ describe("subagent-done.ts", () => {
       }
     });
 
-    it("an error turn exits at once, without waiting for its jobs", () => {
+    it("an error turn exits once pi settles, without waiting for its jobs", () => {
       try {
-        const { ctx, endTurn } = start();
+        const { ctx, emit, endTurn } = start();
         jobs = 1;
         endTurn("error");
+        assert.equal(ctx.shutdowns, 0, "pi may still auto-retry after agent_end");
+        emit("agent_settled", { aborted: false }, ctx);
         assert.equal(ctx.shutdowns, 1);
+        const exit = JSON.parse(readFileSync(`${process.env.PI_SUBAGENT_SESSION}.exit`, "utf-8"));
+        assert.equal(exit.type, "error");
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("an error turn that pi auto-retries does not exit or report the error", () => {
+      try {
+        const { ctx, emit, endTurn } = start();
+        endTurn("error");
+        emit("agent_start");
+        endTurn();
+        emit("agent_settled", { aborted: false }, ctx);
+        assert.equal(ctx.shutdowns, 1, "the successful retry closes the session once");
+        assert.ok(!existsSync(`${process.env.PI_SUBAGENT_SESSION}.exit`));
       } finally {
         cleanup();
       }

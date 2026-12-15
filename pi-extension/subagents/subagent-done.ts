@@ -4,7 +4,8 @@
  * - Provides an `ask_question` tool for asking the parent orchestrator a question
  *
  * Subagents do NOT self-terminate via a tool. Auto-exit agents shut down
- * automatically when their agent loop ends (see the `agent_end` handler);
+ * automatically when their agent loop ends (see the `agent_end` handler; an
+ * error turn waits for `agent_settled` so pi's auto-retry can run first);
  * interactive agents end when the human exits the pane.
  *
  * `ask_question` keeps the session OPEN: it writes a `${sessionFile}.ask`
@@ -215,6 +216,9 @@ export default function (pi: ExtensionAPI) {
   // lands — on `input` (covers a reply steered into the current run) and on
   // `agent_start` (covers a reply that starts a fresh turn after parking).
   let awaitingAnswer = false;
+  // An error turn ends with agent_end before pi decides whether to auto-retry
+  // it, so the exit waits for agent_settled. A retry's agent_start cancels it.
+  let pendingErrorExit: SubagentErrorInfo | null = null;
 
   // Show widget + status bar on session start
   pi.on("session_start", (_event, ctx) => {
@@ -315,6 +319,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_start", () => {
     stopBackgroundWait();
+    pendingErrorExit = null;
     agentStarted = true;
     // A new turn is starting — any pending ask_question has now been answered
     // (or superseded), so let auto-exit resume normally when this turn ends.
@@ -341,8 +346,12 @@ export default function (pi: ExtensionAPI) {
       shouldAutoExitOnAgentEnd(userTookOver, messages);
     const errorInfo = findLatestAssistantError(messages);
 
-    if (shouldExit && (errorInfo || runningBackgroundJobsCount() === 0)) {
-      exit(ctx, errorInfo);
+    if (shouldExit && errorInfo) {
+      pendingErrorExit = errorInfo;
+      return;
+    }
+    if (shouldExit && runningBackgroundJobsCount() === 0) {
+      exit(ctx, null);
       return;
     }
 
@@ -353,6 +362,13 @@ export default function (pi: ExtensionAPI) {
       // the latest agent turn completed normally, not by who initiated it.
       userTookOver = false;
     }
+  });
+
+  pi.on("agent_settled", (_event, ctx) => {
+    if (!pendingErrorExit) return;
+    const errorInfo = pendingErrorExit;
+    pendingErrorExit = null;
+    exit(ctx, errorInfo);
   });
 
   pi.on("turn_start", (event) => {
