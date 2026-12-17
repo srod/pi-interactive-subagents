@@ -666,6 +666,8 @@ interface RunningSubagent {
   name: string;
   task: string;
   agent?: string;
+  /** The model it was launched with (`--model`), shown in the widget. */
+  model?: string;
   surface: string;
   startTime: number;
   sessionFile: string;
@@ -792,9 +794,10 @@ function renderSubagentWidgetLines(agents: RunningSubagent[], width: number): st
   for (const agent of agents) {
     const elapsed = formatElapsedMMSS(agent.startTime);
     const agentTag = agent.agent ? ` (${agent.agent})` : "";
+    const modelTag = agent.model ? ` ${ICON_DIM}${agent.model}${RST}` : "";
     const snapshot = classifyStatus(agent.statusState, Date.now());
     const icon = widgetIcon(snapshot.kind);
-    const left = ` ${icon} ${elapsed}  ${agent.name}${agentTag} `;
+    const left = ` ${icon} ${elapsed}  ${agent.name}${agentTag}${modelTag} `;
     const right = statusConfig.enabled
       ? formatWidgetRightLabel(snapshot)
       : agent.cli === "claude"
@@ -1361,6 +1364,7 @@ async function launchSubagent(
       name: params.name,
       task: params.task,
       agent: params.agent,
+      model: effectiveModel,
       surface,
       startTime,
       sessionFile: subagentSessionFile,
@@ -1504,6 +1508,7 @@ async function launchSubagent(
     name: params.name,
     task: params.task,
     agent: params.agent,
+    model: effectiveModel,
     surface,
     startTime,
     sessionFile: subagentSessionFile,
@@ -2311,6 +2316,8 @@ export default function subagentsExtension(pi: ExtensionAPI) {
           id,
           name,
           task: message,
+          agent: loadout.agent ?? undefined,
+          model: loadout.model ?? undefined,
           surface,
           startTime,
           sessionFile: sessionPath,

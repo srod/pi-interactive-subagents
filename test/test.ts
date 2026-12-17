@@ -2889,6 +2889,20 @@ describe("subagents widget rendering", () => {
     }
   });
 
+  it("shows each subagent's model after its agent, and nothing when it has none", () => {
+    const testApi = (subagentsModule as any).__test__;
+    const startTime = Date.now() - 5_000;
+    const base = { task: "", surface: "s1", startTime, sessionFile: "sess1", statusState: createStatusState({ source: "pi", startTimeMs: startTime }) };
+    const lines: string[] = testApi.renderSubagentWidgetLines([
+      { ...base, id: "a1", name: "history-review-fixes-3", agent: "worker", model: "cliproxyapi/claude-sonnet-5-5" },
+      { ...base, id: "a2", name: "bare" },
+    ], 160);
+
+    const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
+    assert.match(plain(lines[1]), /00:05  history-review-fixes-3 \(worker\) cliproxyapi\/claude-sonnet-5-5 +starting… /);
+    assert.match(plain(lines[2]), /00:05  bare +starting… /);
+  });
+
   it("truncates the right-hand status instead of overflowing when it alone is too wide", () => {
     const testApi = (subagentsModule as any).__test__;
     assert.ok(testApi, "expected subagents test helpers to be exported");
