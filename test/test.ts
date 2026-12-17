@@ -691,6 +691,26 @@ describe("session.ts", () => {
       assert.equal(summarizeSessionStats(file)!.model, "claude-sonnet-4-6");
     });
 
+    it("tracks the provider from model_change and per-message entries", () => {
+      const fromChange = createSessionFile(dir, [
+        SESSION_HEADER,
+        { type: "model_change", id: "mc-001", parentId: null, provider: "cliproxyapi", modelId: "work/claude-opus-5-5" },
+      ]);
+      assert.equal(summarizeSessionStats(fromChange)!.provider, "cliproxyapi");
+
+      const fromMessage = createSessionFile(dir, [
+        SESSION_HEADER,
+        { type: "model_change", id: "mc-001", parentId: null, provider: "anthropic", modelId: "claude-haiku-4-5" },
+        {
+          type: "message",
+          id: "a1",
+          parentId: "user-001",
+          message: { role: "assistant", provider: "cliproxyapi", model: "work/claude-opus-5-5", content: [] },
+        },
+      ]);
+      assert.equal(summarizeSessionStats(fromMessage)!.provider, "cliproxyapi");
+    });
+
     it("handles missing usage gracefully", () => {
       const file = createSessionFile(dir, [SESSION_HEADER, USER_MSG, ASSISTANT_MSG]);
       const stats = summarizeSessionStats(file)!;
@@ -2962,6 +2982,25 @@ describe("subagent display helpers", () => {
     });
   });
 
+  describe("resolveContextWindow", () => {
+    const registry = {
+      find: (provider: string, model: string) =>
+        provider === "cliproxyapi" && model === "work/claude-opus-5-5"
+          ? ({ contextWindow: 1_000_000 } as any)
+          : undefined,
+    };
+
+    it("prefers the registry's context window over the name guess", () => {
+      assert.equal(testApi.resolveContextWindow("cliproxyapi", "work/claude-opus-5-5", registry), 1_000_000);
+    });
+
+    it("falls back to the name guess when the registry has no entry", () => {
+      assert.equal(testApi.resolveContextWindow("anthropic", "claude-sonnet-4-6", registry), 200_000);
+      assert.equal(testApi.resolveContextWindow(null, "claude-sonnet-4-6", registry), 200_000);
+      assert.equal(testApi.resolveContextWindow("anthropic", "claude-sonnet-4-6", undefined), 200_000);
+    });
+  });
+
   describe("formatContextUsage", () => {
     it("shows a percent gauge when the window is known", () => {
       assert.equal(testApi.formatContextUsage(36_000, 200_000), "18.0%/200k");
@@ -2977,6 +3016,7 @@ describe("subagent display helpers", () => {
     it("emits arrow/cache/cost segments, skipping zero fields", () => {
       const segs = testApi.formatUsageSegments({
         model: "claude-sonnet-4-6",
+        provider: "anthropic",
         toolCount: 3,
         inputTokens: 3200,
         outputTokens: 890,
@@ -2992,6 +3032,7 @@ describe("subagent display helpers", () => {
       assert.deepEqual(
         testApi.formatUsageSegments({
           model: null,
+          provider: null,
           toolCount: 0,
           inputTokens: 0,
           outputTokens: 0,

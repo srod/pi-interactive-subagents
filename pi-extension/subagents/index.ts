@@ -492,8 +492,25 @@ function formatTokens(n: number): string {
 }
 
 /**
- * Known context-window sizes by model id substring, used for the context-usage
- * gauge. Unknown models fall back to a window-less "Nk ctx" label.
+ * Context window of a subagent's model from pi's model registry. Falls back to
+ * the name guess in contextWindowFor when the registry doesn't know the model.
+ */
+function resolveContextWindow(
+  provider: string | null,
+  model: string | null,
+  registry: Pick<ExtensionContext["modelRegistry"], "find"> | undefined,
+): number | undefined {
+  if (provider && model && registry) {
+    const window = registry.find(provider, model)?.contextWindow;
+    if (window && window > 0) return window;
+  }
+  return contextWindowFor(model);
+}
+
+/**
+ * Fallback context-window sizes by model id substring, used for the
+ * context-usage gauge when the model registry has no entry. Unknown models fall
+ * back to a window-less "Nk ctx" label.
  */
 function contextWindowFor(model: string | null | undefined): number | undefined {
   if (!model) return undefined;
@@ -1215,6 +1232,7 @@ export const __test__ = {
   formatTokens,
   formatContextUsage,
   contextWindowFor,
+  resolveContextWindow,
   formatUsageSegments,
   widgetIcon,
 };
@@ -1668,6 +1686,10 @@ async function watchSubagent(
     }
 
     const stats = existsSync(sessionFile) ? summarizeSessionStats(sessionFile) : null;
+    if (stats) {
+      const window = resolveContextWindow(stats.provider, stats.model, latestCtx?.modelRegistry);
+      if (window) stats.contextWindow = window;
+    }
     const subagentSessionId = existsSync(sessionFile) ? getSessionId(sessionFile) : null;
 
     closeSurface(surface);
@@ -2468,7 +2490,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
         if (stats) {
           const segs = formatUsageSegments(stats).map((s) => theme.fg("dim", s));
           if (stats.contextTokens > 0) {
-            const window = contextWindowFor(stats.model);
+            const window = stats.contextWindow ?? contextWindowFor(stats.model);
             const ctxStr = formatContextUsage(stats.contextTokens, window);
             const pct = window ? (stats.contextTokens / window) * 100 : 0;
             const coloredCtx =
